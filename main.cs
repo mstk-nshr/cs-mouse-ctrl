@@ -1630,6 +1630,11 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
         IntPtr rootWnd = GetAncestor(target, GA_ROOT);
         if (rootWnd == IntPtr.Zero) rootWnd = target;
 
+        // スタックのタブバーが指定された場合はアクティブなスタックウィンドウへ解決
+        var tabByHandle = FindStackTabFormByHandle(rootWnd);
+        if (tabByHandle != null && tabByHandle.ActiveWindow != IntPtr.Zero)
+            rootWnd = tabByHandle.ActiveWindow;
+
         // デスクトップ背景・タスクバー・自プロセスウィンドウは対象外
         if (IsSystemWindow(rootWnd) || IsOwnProcessWindow(rootWnd)) return;
 
@@ -1641,16 +1646,29 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
         }
         if (IsIconic(rootWnd)) return;
 
-        if (!GetWindowRect(rootWnd, out RECT rect)) return;
-        if (rect.Right <= rect.Left || rect.Bottom <= rect.Top) return;
+        var stackForm = FindStackTabFormForWindow(rootWnd);
+        int ol, ot, ow, oh;
+        if (stackForm != null)
+        {
+            if (!stackForm.TryGetOuterRect(rootWnd, out ol, out ot, out ow, out oh)) return;
+        }
+        else
+        {
+            if (!GetWindowRect(rootWnd, out RECT rect)) return;
+            ol = rect.Left;
+            ot = rect.Top;
+            ow = rect.Right - rect.Left;
+            oh = rect.Bottom - rect.Top;
+            if (ow <= 0 || oh <= 0) return;
+        }
 
         _swapFirstTarget = rootWnd;
         _isSwapMode = true;
 
-        // 1つ目のウィンドウを半透明のアクセント色で強調表示
+        // 1つ目のウィンドウ（スタック時はタブバー含む全体）を半透明のアクセント色で強調表示
         CloseSwapOverlay();
         _swapOverlay = new OverlayForm();
-        _swapOverlay.UpdateRect(rect.Left, rect.Top, rect.Right, rect.Bottom);
+        _swapOverlay.UpdateRect(ol, ot, ol + ow, ot + oh);
         _swapOverlay.Show();
         _swapOverlay.BringToTopMost();
 
@@ -1709,6 +1727,11 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
         IntPtr secondTarget = clicked == IntPtr.Zero ? IntPtr.Zero : GetAncestor(clicked, GA_ROOT);
         if (secondTarget == IntPtr.Zero) secondTarget = clicked;
 
+        // スタックのタブバーをクリックした場合はアクティブなスタックウィンドウへ解決
+        var clickedTabForm = FindStackTabFormByHandle(secondTarget);
+        if (clickedTabForm != null && clickedTabForm.ActiveWindow != IntPtr.Zero)
+            secondTarget = clickedTabForm.ActiveWindow;
+
         // デスクトップ背景・タスクバー・自プロセスウィンドウは対象外
         if (secondTarget == IntPtr.Zero || IsSystemWindow(secondTarget) || IsOwnProcessWindow(secondTarget))
         {
@@ -1734,28 +1757,60 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
             return;
         }
 
-        if (!GetWindowRect(firstTarget, out RECT rect1) || !GetWindowRect(secondTarget, out RECT rect2))
-            return;
+        var stack1 = FindStackTabFormForWindow(firstTarget);
+        var stack2 = FindStackTabFormForWindow(secondTarget);
+        if (stack1 != null && stack1 == stack2) return;
 
-        int w1 = rect1.Right - rect1.Left;
-        int h1 = rect1.Bottom - rect1.Top;
-        int w2 = rect2.Right - rect2.Left;
-        int h2 = rect2.Bottom - rect2.Top;
-        if (w1 <= 0 || h1 <= 0 || w2 <= 0 || h2 <= 0) return;
+        // スタックウィンドウはタブバーを含めた外接矩形で入れ替える
+        int l1, t1, w1, h1;
+        if (stack1 != null)
+        {
+            if (!stack1.TryGetOuterRect(firstTarget, out l1, out t1, out w1, out h1)) return;
+        }
+        else
+        {
+            if (!GetWindowRect(firstTarget, out RECT rect1)) return;
+            l1 = rect1.Left; t1 = rect1.Top;
+            w1 = rect1.Right - rect1.Left; h1 = rect1.Bottom - rect1.Top;
+            if (w1 <= 0 || h1 <= 0) return;
+        }
+
+        int l2, t2, w2, h2;
+        if (stack2 != null)
+        {
+            if (!stack2.TryGetOuterRect(secondTarget, out l2, out t2, out w2, out h2)) return;
+        }
+        else
+        {
+            if (!GetWindowRect(secondTarget, out RECT rect2)) return;
+            l2 = rect2.Left; t2 = rect2.Top;
+            w2 = rect2.Right - rect2.Left; h2 = rect2.Bottom - rect2.Top;
+            if (w2 <= 0 || h2 <= 0) return;
+        }
 
         bool crossMonitor = !string.Equals(
             Screen.FromHandle(firstTarget).DeviceName,
             Screen.FromHandle(secondTarget).DeviceName,
             StringComparison.OrdinalIgnoreCase);
 
-        MoveWindow(firstTarget, rect2.Left, rect2.Top, w2, h2, true);
-        MoveWindow(secondTarget, rect1.Left, rect1.Top, w1, h1, true);
-
-        // DPI の異なるモニタ間移動時のスケーリング補正を再適用
-        if (crossMonitor)
+        if (stack1 != null)
         {
-            MoveWindow(firstTarget, rect2.Left, rect2.Top, w2, h2, true);
-            MoveWindow(secondTarget, rect1.Left, rect1.Top, w1, h1, true);
+            stack1.MoveStackToOuterRect(l2, t2, w2, h2, crossMonitor);
+        }
+        else
+        {
+            MoveWindow(firstTarget, l2, t2, w2, h2, true);
+            if (crossMonitor) MoveWindow(firstTarget, l2, t2, w2, h2, true);
+        }
+
+        if (stack2 != null)
+        {
+            stack2.MoveStackToOuterRect(l1, t1, w1, h1, crossMonitor);
+        }
+        else
+        {
+            MoveWindow(secondTarget, l1, t1, w1, h1, true);
+            if (crossMonitor) MoveWindow(secondTarget, l1, t1, w1, h1, true);
         }
     }
 
@@ -1962,15 +2017,27 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
     private static bool _stackDropIsDragging;
     private static WindowStackTabForm? _stackDropHighlightedForm;
 
-    private static bool IsManagedByAnyStack(IntPtr hwnd)
+    private static WindowStackTabForm? FindStackTabFormForWindow(IntPtr hwnd)
     {
         foreach (var form in _stackTabForms)
         {
             if (!form.IsDisposed && form.ContainsWindow(hwnd))
-                return true;
+                return form;
         }
-        return false;
+        return null;
     }
+
+    private static WindowStackTabForm? FindStackTabFormByHandle(IntPtr hwnd)
+    {
+        foreach (var form in _stackTabForms)
+        {
+            if (!form.IsDisposed && form.IsHandleCreated && form.Handle == hwnd)
+                return form;
+        }
+        return null;
+    }
+
+    private static bool IsManagedByAnyStack(IntPtr hwnd) => FindStackTabFormForWindow(hwnd) != null;
 
     private static void ClearStackDropHighlight()
     {

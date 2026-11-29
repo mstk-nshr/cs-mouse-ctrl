@@ -287,6 +287,115 @@ sealed class WindowStackTabForm : Form
 
     public bool ContainsWindow(IntPtr hwnd) => _windows.Contains(hwnd);
 
+    /// <summary>現在アクティブなスタックウィンドウのハンドル。</summary>
+    public IntPtr ActiveWindow => _activeWindow;
+
+    /// <summary>
+    /// タブバーを含めたスタック全体の外接矩形（left, top, width, height）を取得する。
+    /// </summary>
+    public bool TryGetOuterRect(IntPtr hwnd, out int left, out int top, out int width, out int height)
+    {
+        left = top = width = height = 0;
+        if (!GetWindowRect(hwnd, out RECT wr) || wr.Width <= 0 || wr.Height <= 0)
+            return false;
+
+        int outerTop = wr.Top - TabBarHeight;
+        if (IsHandleCreated && Visible && !_hiddenByDesktop && GetWindowRect(Handle, out RECT tr)
+            && tr.Bottom <= wr.Top + 2)
+        {
+            outerTop = Math.Min(wr.Top, tr.Top);
+        }
+
+        left = wr.Left;
+        top = outerTop;
+        width = wr.Width;
+        height = wr.Bottom - outerTop;
+        return width > 0 && height > 0;
+    }
+
+    /// <summary>
+    /// タブバーとスタック内の全ウィンドウを、指定された外接矩形内に収まるよう移動・リサイズする。
+    /// </summary>
+    public void MoveStackToOuterRect(int left, int top, int width, int height, bool crossMonitor)
+    {
+        if (IsDisposed || width <= 0 || height <= 0) return;
+
+        int tabH = TabBarHeight;
+        int winTop = top;
+        int winHeight = height;
+        if (height - tabH >= 100)
+        {
+            winTop = top + tabH;
+            winHeight = height - tabH;
+        }
+
+        IntPtr leader = (_activeWindow != IntPtr.Zero && _windows.Contains(_activeWindow) && IsWindow(_activeWindow))
+            ? _activeWindow
+            : (_windows.Count > 0 ? _windows[0] : IntPtr.Zero);
+
+        if (leader != IntPtr.Zero && !IsIconic(leader))
+        {
+            if (IsZoomed(leader)) ShowWindow(leader, SW_RESTORE);
+            SetWindowPos(leader, IntPtr.Zero, left, winTop, width, winHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+            if (crossMonitor)
+                SetWindowPos(leader, IntPtr.Zero, left, winTop, width, winHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
+        int actualLeft = left;
+        int actualTop = winTop;
+        int actualWidth = width;
+        int actualHeight = winHeight;
+        if (leader != IntPtr.Zero && GetWindowRect(leader, out RECT actualLeader)
+            && actualLeader.Width > 0 && actualLeader.Height > 0)
+        {
+            actualLeft = actualLeader.Left;
+            actualTop = actualLeader.Top;
+            actualWidth = actualLeader.Width;
+            actualHeight = actualLeader.Height;
+            _lastWindowRects[leader] = actualLeader;
+        }
+
+        foreach (var w in _windows)
+        {
+            if (w == leader || !IsWindow(w) || IsIconic(w)) continue;
+            if (IsZoomed(w)) ShowWindow(w, SW_RESTORE);
+            SetWindowPos(w, IntPtr.Zero, actualLeft, actualTop, actualWidth, actualHeight,
+                SWP_NOZORDER | SWP_NOACTIVATE);
+            if (crossMonitor)
+            {
+                SetWindowPos(w, IntPtr.Zero, actualLeft, actualTop, actualWidth, actualHeight,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            if (GetWindowRect(w, out RECT actualSibling))
+                _lastWindowRects[w] = actualSibling;
+        }
+
+        _lastStackRect = new RECT
+        {
+            Left = actualLeft,
+            Top = actualTop,
+            Right = actualLeft + actualWidth,
+            Bottom = actualTop + actualHeight,
+        };
+        _hasStackRect = true;
+        _pendingTopAdjust = false;
+
+        Rectangle wa = Screen.FromPoint(new Point(actualLeft, top)).WorkingArea;
+        int tabLeft = actualLeft;
+        int tabTop = Math.Max(wa.Top, actualTop - tabH);
+        int tabWidth = Math.Max(CloseButtonWidth + 40, actualWidth);
+        if (IsHandleCreated)
+        {
+            SetWindowPos(Handle, HWND_TOPMOST, tabLeft, tabTop, tabWidth, tabH,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+        else
+        {
+            Location = new Point(tabLeft, tabTop);
+            ClientSize = new Size(tabWidth, tabH);
+        }
+    }
+
     /// <summary>指定スクリーン座標がこのタブバーの表示領域内にあるかを返す。</summary>
     public bool ContainsScreenPoint(int x, int y)
     {
