@@ -134,7 +134,9 @@ sealed class TrayIcon : IDisposable
             autoClose,
             onCommand: cmd => _executeCommand?.Invoke(cmd),
             getMouseSpeed: _getMouseSpeed,
-            setMouseSpeed: _setMouseSpeed);
+            setMouseSpeed: _setMouseSpeed,
+            transition: AppConfig.PopupTransition,
+            transitionDurationMs: AppConfig.PopupTransitionDurationMs);
         _helpPopup = popup;
         popup.FormClosed += (_, _) =>
         {
@@ -317,7 +319,7 @@ sealed class TrayIcon : IDisposable
     {
         var popup = _helpPopup;
         if (popup != null && !popup.IsDisposed && popup.Visible)
-            return popup.Bounds;
+            return popup.TargetBounds;
         return null;
     }
 
@@ -404,7 +406,7 @@ sealed class TrayIcon : IDisposable
 
         return new[]
         {
-            new HelpItem("cs_mouse_ctrl v2611.2914"),
+            new HelpItem("cs_mouse_ctrl v2611.2915"),
             new HelpItem(""),
             new HelpItem($"{pause} →"),
             new HelpItem("    NumPad1..9:  カーソル移動"),
@@ -515,15 +517,25 @@ sealed class TrayIcon : IDisposable
         private const int WM_NCHITTEST = 0x0084;
         private const int HTTRANSPARENT = -1;
 
+        private const int SlideOffsetPx = 24;
+
         private readonly System.Windows.Forms.Timer? _closeTimer;
         private readonly Font _normalFont;
         private readonly Font _underlineFont;
         private readonly bool _clickThrough;
+        private readonly PopupTransition _transition;
+        private readonly int _transitionDurationMs;
+        private System.Windows.Forms.Timer? _animTimer;
+        private Stopwatch? _animWatch;
+        private Point _targetLocation;
+        private bool _animating;
         private bool _fontsDisposed;
 
         private StepButtonControl? _minusBtn;
         private StepButtonControl? _plusBtn;
         private SpeedSliderControl? _slider;
+
+        public Rectangle TargetBounds => new Rectangle(_targetLocation, Size);
 
         protected override bool ShowWithoutActivation => true;
 
@@ -539,9 +551,13 @@ sealed class TrayIcon : IDisposable
             Action<HelpCommand>? onCommand = null,
             Func<int>? getMouseSpeed = null,
             Func<int, int>? setMouseSpeed = null,
-            bool clickThrough = false)
+            bool clickThrough = false,
+            PopupTransition transition = PopupTransition.None,
+            int transitionDurationMs = 150)
         {
             _clickThrough = clickThrough;
+            _transition = transition;
+            _transitionDurationMs = Math.Clamp(transitionDurationMs, 50, 1000);
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
@@ -664,6 +680,10 @@ sealed class TrayIcon : IDisposable
 
             // 初期位置をカーソル周辺に決定
             UpdatePosition();
+
+            // トランジション有効時は表示直前のちらつきを防ぐため透明状態で開始する
+            if (_transition != PopupTransition.None)
+                Opacity = 0.0;
 
             // クリックで閉じる
             if (!_clickThrough)
@@ -1114,7 +1134,17 @@ sealed class TrayIcon : IDisposable
 
             x = Math.Clamp(x, wa.Left, Math.Max(wa.Left, wa.Right - Width));
             y = Math.Clamp(y, wa.Top, Math.Max(wa.Top, wa.Bottom - Height));
-            Location = new Point(x, y);
+            _targetLocation = new Point(x, y);
+
+            if (_animating && _animWatch != null)
+            {
+                double t = Math.Clamp(_animWatch.Elapsed.TotalMilliseconds / _transitionDurationMs, 0.0, 1.0);
+                ApplyTransitionFrame(t);
+            }
+            else
+            {
+                Location = _targetLocation;
+            }
         }
 
         public void BringToTopMost()
@@ -1130,7 +1160,139 @@ sealed class TrayIcon : IDisposable
         {
             base.OnShown(e);
             UpdatePosition();
+            if (_transition != PopupTransition.None)
+                StartTransition();
             BringToTopMost();
+        }
+
+        private void StartTransition()
+        {
+            StopTransition();
+            _animating = true;
+            _animWatch = Stopwatch.StartNew();
+            ApplyTransitionFrame(0.0);
+
+            _animTimer = new System.Windows.Forms.Timer { Interval = 15 };
+            _animTimer.Tick += (_, _) =>
+            {
+                if (IsDisposed || !Visible || _animWatch == null)
+                {
+                    StopTransition();
+                    return;
+                }
+
+                double t = Math.Clamp(_animWatch.Elapsed.TotalMilliseconds / _transitionDurationMs, 0.0, 1.0);
+                if (t >= 1.0)
+                    FinishTransition();
+                else
+                    ApplyTransitionFrame(t);
+            };
+            _animTimer.Start();
+        }
+
+        private void ApplyTransitionFrame(double t)
+        {
+            // Cubic ease-out: 1 - (1 - t)^3
+            double inv = 1.0 - t;
+            double ease = 1.0 - inv * inv * inv;
+            int offset = (int)Math.Round(SlideOffsetPx * (1.0 - ease));
+
+            switch (_transition)
+            {
+                case PopupTransition.Fade:
+                    Location = _targetLocation;
+                    Opacity = ease;
+                    break;
+
+                case PopupTransition.SlideUp:
+                    Location = new Point(_targetLocation.X, _targetLocation.Y + offset);
+                    Opacity = Math.Min(1.0, ease * 1.15);
+                    break;
+
+                case PopupTransition.SlideDown:
+                    Location = new Point(_targetLocation.X, _targetLocation.Y - offset);
+                    Opacity = Math.Min(1.0, ease * 1.15);
+                    break;
+
+                case PopupTransition.SlideLeft:
+                    Location = new Point(_targetLocation.X + offset, _targetLocation.Y);
+                    Opacity = Math.Min(1.0, ease * 1.15);
+                    break;
+
+                case PopupTransition.SlideRight:
+                    Location = new Point(_targetLocation.X - offset, _targetLocation.Y);
+                    Opacity = Math.Min(1.0, ease * 1.15);
+                    break;
+
+                case PopupTransition.Zoom:
+                    {
+                        double scale = 0.55 + 0.45 * ease;
+                        int w = Math.Max(1, (int)Math.Round(Width * scale));
+                        int h = Math.Max(1, (int)Math.Round(Height * scale));
+                        int rx = (Width - w) / 2;
+                        int ry = (Height - h) / 2;
+                        Location = _targetLocation;
+                        SetClipRegion(new Rectangle(rx, ry, w, h));
+                        Opacity = ease;
+                    }
+                    break;
+
+                case PopupTransition.WipeDown:
+                    {
+                        int h = Math.Max(1, (int)Math.Round(Height * ease));
+                        Location = _targetLocation;
+                        SetClipRegion(new Rectangle(0, 0, Width, h));
+                        Opacity = 0.35 + 0.65 * ease;
+                    }
+                    break;
+
+                case PopupTransition.WipeUp:
+                    {
+                        int h = Math.Max(1, (int)Math.Round(Height * ease));
+                        Location = _targetLocation;
+                        SetClipRegion(new Rectangle(0, Height - h, Width, h));
+                        Opacity = 0.35 + 0.65 * ease;
+                    }
+                    break;
+            }
+        }
+
+        private void FinishTransition()
+        {
+            StopTransition();
+            if (IsDisposed) return;
+            Location = _targetLocation;
+            ClearClipRegion();
+            Opacity = 1.0;
+        }
+
+        private void StopTransition()
+        {
+            _animating = false;
+            if (_animTimer != null)
+            {
+                _animTimer.Stop();
+                _animTimer.Dispose();
+                _animTimer = null;
+            }
+            _animWatch = null;
+        }
+
+        private void SetClipRegion(Rectangle rect)
+        {
+            var old = Region;
+            Region = new Region(rect);
+            old?.Dispose();
+        }
+
+        private void ClearClipRegion()
+        {
+            var old = Region;
+            if (old != null)
+            {
+                Region = null;
+                old.Dispose();
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1170,7 +1332,10 @@ sealed class TrayIcon : IDisposable
         protected override void Dispose(bool disposing)
         {
             if (disposing)
+            {
+                StopTransition();
                 _closeTimer?.Dispose();
+            }
 
             // 子コントロール破棄（WmDestroy での MouseLeave 等）が完了してからフォントを破棄する
             base.Dispose(disposing);

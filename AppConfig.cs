@@ -33,6 +33,22 @@ sealed class WindowSetApp
 }
 
 /// <summary>
+/// Pause キー押下時に表示されるヘルプポップアップの表示トランジション種別。
+/// </summary>
+enum PopupTransition
+{
+    None,
+    Fade,
+    SlideUp,
+    SlideDown,
+    SlideLeft,
+    SlideRight,
+    Zoom,
+    WipeDown,
+    WipeUp,
+}
+
+/// <summary>
 /// %LOCALAPPDATA%\cs-mouse-ctrl\config.toml を読み書きする設定クラス。
 /// ファイルが存在しない場合はデフォルト値で自動生成する。
 /// </summary>
@@ -233,6 +249,18 @@ static class AppConfig
     /// </summary>
     public static Color? StackTabBarBgColor { get; private set; } = null;
 
+    /// <summary>
+    /// Pause キー押下時に表示されるヘルプポップアップのトランジション種別（デフォルト Fade）。
+    /// config.toml の [popup] transition に文字列で指定する。
+    /// </summary>
+    public static PopupTransition PopupTransition { get; private set; } = PopupTransition.Fade;
+
+    /// <summary>
+    /// ヘルプポップアップのトランジション時間（ms、50〜1000、デフォルト 150）。
+    /// config.toml の [popup] transition_duration_ms に整数で指定する。
+    /// </summary>
+    public static int PopupTransitionDurationMs { get; private set; } = 150;
+
     // -----------------------------------------------------------------------
     // パス
     // -----------------------------------------------------------------------
@@ -353,6 +381,13 @@ static class AppConfig
         tab_bar_border = {(StackTabBarBorder ? "true" : "false")}
         # タブバーウィンドウの背景色（"#RRGGBBAA" 形式、AA=00 で完全透過・FF で不透明）
         tab_bar_bg_rgba = "{ColorToHexRgba(StackTabBarBgColor ?? Color.FromArgb(255, 30, 30, 30))}"
+
+        [popup]
+        # Pause キー押下時のポップアップ表示トランジション
+        # 選択肢: "none", "fade", "slide_up", "slide_down", "slide_left", "slide_right", "zoom", "wipe_down", "wipe_up"
+        transition = "{PopupTransitionToConfigName(PopupTransition)}"
+        # トランジションの再生時間（ms、50〜1000）
+        transition_duration_ms = {PopupTransitionDurationMs}
         """;
 
     // -----------------------------------------------------------------------
@@ -832,6 +867,20 @@ static class AppConfig
                         break;
                 }
                 break;
+
+            case "popup":
+                switch (key)
+                {
+                    case "transition":
+                        if (TryParsePopupTransition(UnquoteString(value), out PopupTransition tr))
+                            PopupTransition = tr;
+                        break;
+                    case "transition_duration_ms":
+                        if (int.TryParse(value, out int dur) && dur > 0)
+                            PopupTransitionDurationMs = Math.Clamp(dur, 50, 1000);
+                        break;
+                }
+                break;
         }
     }
 
@@ -1201,5 +1250,39 @@ static class AppConfig
     /// <summary>Keys を config.toml 用のキー名へ変換する（Break は "Break"）。</summary>
     private static string KeysToConfigName(Keys k) =>
         k == Keys.Cancel ? "Break" : k.ToString();
+
+    private static bool TryParsePopupTransition(string s, out PopupTransition transition)
+    {
+        string normalized = s.Trim().Replace("-", "").Replace("_", "").ToLowerInvariant();
+        switch (normalized)
+        {
+            case "none":       transition = PopupTransition.None;       return true;
+            case "fade":       transition = PopupTransition.Fade;       return true;
+            case "slideup":    transition = PopupTransition.SlideUp;    return true;
+            case "slidedown":  transition = PopupTransition.SlideDown;  return true;
+            case "slideleft":  transition = PopupTransition.SlideLeft;  return true;
+            case "slideright": transition = PopupTransition.SlideRight; return true;
+            case "zoom":       transition = PopupTransition.Zoom;       return true;
+            case "wipedown":   transition = PopupTransition.WipeDown;   return true;
+            case "wipeup":     transition = PopupTransition.WipeUp;     return true;
+            default:
+                transition = PopupTransition.None;
+                return false;
+        }
+    }
+
+    private static string PopupTransitionToConfigName(PopupTransition t) => t switch
+    {
+        PopupTransition.None       => "none",
+        PopupTransition.Fade       => "fade",
+        PopupTransition.SlideUp    => "slide_up",
+        PopupTransition.SlideDown  => "slide_down",
+        PopupTransition.SlideLeft  => "slide_left",
+        PopupTransition.SlideRight => "slide_right",
+        PopupTransition.Zoom       => "zoom",
+        PopupTransition.WipeDown   => "wipe_down",
+        PopupTransition.WipeUp     => "wipe_up",
+        _                          => "none",
+    };
 }
 

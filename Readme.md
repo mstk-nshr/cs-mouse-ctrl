@@ -418,6 +418,13 @@ tab_bar_border = true
 # タブバーウィンドウの背景色（"#RRGGBBAA" 形式、AA=00 で完全透過・FF で不透明）
 tab_bar_bg_rgba = "#1E1E1EFF"
 
+[popup]
+# Pause キー押下時のポップアップ表示トランジション
+# 選択肢: "none", "fade", "slide_up", "slide_down", "slide_left", "slide_right", "zoom", "wipe_down", "wipe_up"
+transition = "fade"
+# トランジションの再生時間（ms、50〜1000）
+transition_duration_ms = 150
+
 # Window Set 登録データ（登録モードから自動追記されます）
 # [[window_set.1]]
 # app_path = "C:\\Windows\\System32\\notepad.exe"
@@ -466,6 +473,8 @@ tab_bar_bg_rgba = "#1E1E1EFF"
 | `[window_stack]` | `button_corner_radius` | 整数 | `6` | タブボタンの角丸半径（px、`button_rounded = true` のときに有効） |
 | `[window_stack]` | `tab_bar_border` | 真偽値 | `true` | タブバーウィンドウの外周枠を描画するか（`true` / `false`） |
 | `[window_stack]` | `tab_bar_bg_rgba` | 文字列 | `"#1E1E1EFF"` | タブバーウィンドウの背景色（`"#RRGGBBAA"` 形式、`AA=00` で完全透過・`FF` で不透明） |
+| `[popup]` | `transition` | 文字列 | `"fade"` | Pause キー押下時のポップアップ表示トランジション（`"none"`, `"fade"`, `"slide_up"`, `"slide_down"`, `"slide_left"`, `"slide_right"`, `"zoom"`, `"wipe_down"`, `"wipe_up"`） |
+| `[popup]` | `transition_duration_ms` | 整数 | `150` | ポップアップ表示トランジションの再生時間（ms、`50`〜`1000`） |
 
 > [!NOTE]
 > 各ホットキー設定には [Windows Forms の `Keys` 列挙体](https://learn.microsoft.com/ja-jp/dotnet/api/system.windows.forms.keys)の名前を指定します（例: `"Pause"`, `"R"`, `"F12"`, `"ScrollLock"`, `"F"`, `"T"`, `"B"`, `"I"`, `"A"`, `"X"`）。
