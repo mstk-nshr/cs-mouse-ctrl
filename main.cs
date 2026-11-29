@@ -1989,12 +1989,18 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
         return GetCursorPos(out POINT cp) && form.ContainsScreenPoint(cp.X, cp.Y);
     }
 
+    private static bool StackDropAreaContains(WindowStackTabForm form, POINT pt)
+    {
+        if (form.ContainsDropAreaPoint(pt.X, pt.Y)) return true;
+        return GetCursorPos(out POINT cp) && form.ContainsDropAreaPoint(cp.X, cp.Y);
+    }
+
     private static WindowStackTabForm? FindStackTabFormAt(POINT pt)
     {
         for (int i = _stackTabForms.Count - 1; i >= 0; i--)
         {
             var form = _stackTabForms[i];
-            if (!form.IsDisposed && StackFormContains(form, pt))
+            if (!form.IsDisposed && StackDropAreaContains(form, pt))
                 return form;
         }
         return null;

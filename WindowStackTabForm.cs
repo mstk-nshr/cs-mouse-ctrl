@@ -298,6 +298,22 @@ sealed class WindowStackTabForm : Form
     }
 
     /// <summary>
+    /// ドロップ領域判定: タブバーに加え、スタック内（アクティブウィンドウ領域）も対象とする。
+    /// </summary>
+    public bool ContainsDropAreaPoint(int x, int y)
+    {
+        if (ContainsScreenPoint(x, y)) return true;
+        if (IsDisposed || !IsHandleCreated || !Visible || _hiddenByDesktop) return false;
+        foreach (var w in _windows)
+        {
+            if (w != _activeWindow) continue;
+            if (IsWindow(w) && !IsIconic(w) && GetWindowRect(w, out RECT r))
+                return x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom;
+        }
+        return false;
+    }
+
+    /// <summary>
     /// 現在アクティブなタブから step 分（+1: 右/次、-1: 左/前）だけ切り替える。
     /// 両端を超えた場合は wrap-around する。
     /// </summary>
