@@ -445,6 +445,8 @@ tab_bar_bg_rgba = "#1E1E1EFF"
 | `[hotkey]` | `maximize_key` | 文字列 | `"A"` | 対象ウィンドウを最大化するキー |
 | `[hotkey]` | `close_key` | 文字列 | `"X"` | 対象ウィンドウを閉じるキー |
 | `[hotkey]` | `snap_key` | 文字列 | `"S"` | ウィンドウスナップ選択 UI を起動するキー |
+| `[hotkey]` | `tile_key` | 文字列 | `"L"` | タイルレイアウト選択 UI を起動するキー（Pause → L） |
+| `[window_tile]` | `min_window_height` | 整数 | `300` | タイル対象とするウィンドウの最小高さ（px）。この値以下は対象外 |
 | `[hotkey]` | `edge_key` | 文字列 | `"E"` | 辺拡張モードを起動するキー |
 | `[hotkey]` | `swap_key` | 文字列 | `"W"` | 2つのウィンドウの位置とサイズを入れ替えるキー |
 | `[hotkey]` | `stack_key` | 文字列 | `"K"` | Window Stack モードを起動するキー |
@@ -516,3 +518,13 @@ h:\prj\cs-mouse-ctrl\bin\Release\net9.0-windows\win-x64\publish\cs-mouse-ctrl.ex
 ### Hotkey -> ? to display the window process information
 
 ### Hotkey -> Tab to switch the target window
+
+### Window Tile（Pause → L）
+
+アクティブな仮想デスクトップ上の、UI を表示したモニタにあるウィンドウをレイアウトに沿って一括配置します。
+最小化・最上位固定・高さが `min_window_height` 以下のウィンドウは対象外です。
+レイアウトはクリックまたは数字キー 1〜7 で選択します（Esc でキャンセル）。
+
+1. 上下2分割　2. 左右2分割　3. 縦3分割（3列）　4. 横3分割（3行）　5. 左半分＋右上下　6. 右半分＋左上下　7. 4分割
+
+対象ウィンドウ数がレイアウトの枠数より多い場合、余ったウィンドウは各枠へ順に Window Stack として重ねます。

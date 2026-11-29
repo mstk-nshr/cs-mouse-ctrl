@@ -628,6 +628,7 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
             CloseDimOverlay();
             EndEdgeMode();
             CloseSnapForm();
+            CloseTileForm();
             TrayIcon.CloseHelpPopup();
 
             // 生成したカーソルリソースを解放
@@ -826,6 +827,23 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
                 var sf = _snapForm;
                 if (sf.TrySelectByKey(snapNumpad))
                 {
+                    _suppressNextKeyUp = (Keys)vkCode;
+                    return (IntPtr)1;
+                }
+            }
+
+            // タイル UI 表示中: 数字キーでレイアウト選択 / Esc でキャンセル
+            if (_tileForm != null && isKeyDown)
+            {
+                var tf = _tileForm;
+                if (tf.TrySelectByKey((Keys)vkCode))
+                {
+                    _suppressNextKeyUp = (Keys)vkCode;
+                    return (IntPtr)1;
+                }
+                if ((Keys)vkCode == Keys.Escape)
+                {
+                    CloseTileForm();
                     _suppressNextKeyUp = (Keys)vkCode;
                     return (IntPtr)1;
                 }
@@ -1222,6 +1240,15 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
                 {
                     CancelNumpadWaiting();
                     StartWindowSetMenuMode(fromKeyboard: true);
+                    _suppressNextKeyUp = (Keys)vkCode;
+                    return (IntPtr)1;
+                }
+
+                // pause_key → tile_key シーケンス: タイルレイアウト選択 UI を表示
+                if (isKeyDown && (Keys)vkCode == AppConfig.TileKey)
+                {
+                    CancelNumpadWaiting();
+                    TryStartTileMode();
                     _suppressNextKeyUp = (Keys)vkCode;
                     return (IntPtr)1;
                 }
@@ -3122,6 +3149,11 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
                 EndWaitingOrClosePopup();
                 StartWindowSetMenuMode();
                 break;
+
+            case TrayIcon.HelpCommand.Tile:
+                EndWaitingOrClosePopup();
+                TryStartTileMode();
+                break;
         }
     }
 
@@ -3293,6 +3325,172 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
     private static void OnSnapCancelled()
     {
         CloseSnapForm();
+    }
+
+    // -----------------------------------------------------------------------
+    // Window Tile Mode (アクティブな仮想デスクトップのウィンドウを一括タイル配置)
+    // -----------------------------------------------------------------------
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
+    private const uint GW_OWNER = 4;
+
+    private static WindowTileForm? _tileForm;
+    private static string _tileScreenName = "";
+
+    private static void TryStartTileMode()
+    {
+        if (_isMoveMode || _resizePhase != ResizePhase.None || _isSwapMode || _isStackMode
+            || _isEdgeMode || _windowSetPhase != WindowSetPhase.None) return;
+
+        // UI を表示するモニタ（カーソル位置）を配置対象モニタとする
+        if (GetCursorPos(out POINT cp))
+            _tileScreenName = Screen.FromPoint(new System.Drawing.Point(cp.X, cp.Y)).DeviceName;
+        else
+            _tileScreenName = Screen.PrimaryScreen?.DeviceName ?? "";
+
+        CloseTileForm();
+        _tileForm = new WindowTileForm(OnTileSelected, CloseTileForm);
+        _tileForm.Show();
+    }
+
+    private static void CloseTileForm()
+    {
+        if (_tileForm != null)
+        {
+            var tf = _tileForm;
+            _tileForm = null;
+            if (tf.IsHandleCreated)
+                tf.BeginInvoke(() => tf.Close());
+            else
+                tf.Close();
+        }
+        ResetMouseSpeedState();
+    }
+
+    /// <summary>
+    /// タイル配置の対象ウィンドウを Z-order 順（前面が先頭）で列挙する。
+    /// 非表示（他の仮想デスクトップ含む）・最小化・最上位固定・高さ不足のウィンドウは除外。
+    /// </summary>
+    private static List<IntPtr> CollectTileWindows(string screenName)
+    {
+        var result = new List<IntPtr>();
+        int minH = AppConfig.TileMinWindowHeight;
+
+        EnumWindows((hWnd, _) =>
+        {
+            // 非表示 / 最小化 / 自アプリ / 子ウィンドウ的なオーナー付き
+            if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+            if (IsOwnProcessWindow(hWnd)) return true;
+            if (GetWindow(hWnd, GW_OWNER) != IntPtr.Zero) return true;
+            // システム / ツールウィンドウ / クローク（他の仮想デスクトップのウィンドウを含む）
+            if (IsIgnoredWindowForFit(hWnd)) return true;
+            if (GetWindowTextLength(hWnd) == 0) return true;
+
+            int exStyle = GetWindowLong(hWnd, GWL_EXSTYLE);
+            if ((exStyle & WS_EX_TOPMOST) != 0) return true;
+            if ((exStyle & WS_EX_NOACTIVATE) != 0) return true;
+            if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT)) return true;
+
+            if (!GetWindowRect(hWnd, out RECT r)) return true;
+            if (r.Right <= r.Left || r.Bottom <= r.Top) return true;
+            if (r.Bottom - r.Top <= minH) return true;
+
+            if (!string.Equals(Screen.FromHandle(hWnd).DeviceName, screenName, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            result.Add(hWnd);
+            return true;
+        }, IntPtr.Zero);
+
+        return result;
+    }
+
+    private static void OnTileSelected(int layoutIndex)
+    {
+        CloseTileForm();
+        if (layoutIndex < 0 || layoutIndex >= WindowTileForm.Layouts.Length) return;
+
+        var layout = WindowTileForm.Layouts[layoutIndex];
+        var windows = CollectTileWindows(_tileScreenName);
+        if (windows.Count == 0)
+        {
+            TrayIcon.ShowMessage("タイル対象のウィンドウがありません", 1500);
+            return;
+        }
+
+        System.Drawing.Rectangle wa = Screen.AllScreens
+            .FirstOrDefault(s => string.Equals(s.DeviceName, _tileScreenName, StringComparison.OrdinalIgnoreCase))?.WorkingArea
+            ?? Screen.PrimaryScreen!.WorkingArea;
+
+        int[] outer = AppConfig.OuterSpacing; // 上, 右, 下, 左
+        int inner = AppConfig.InnerSpacing;
+        int areaLeft = wa.Left + outer[3];
+        int areaTop = wa.Top + outer[0];
+        int totalW = wa.Right - outer[1] - areaLeft;
+        int totalH = wa.Bottom - outer[2] - areaTop;
+        if (totalW <= 0 || totalH <= 0) return;
+
+        // スロットごとの矩形（inner_spacing を内側の辺に半分ずつ配分）
+        int half = inner / 2;
+        var slotRects = new List<System.Drawing.Rectangle>();
+        foreach (var f in layout.Slots)
+        {
+            int l = areaLeft + (int)Math.Round(f.Left * totalW);
+            int t = areaTop + (int)Math.Round(f.Top * totalH);
+            int r = areaLeft + (int)Math.Round(f.Right * totalW);
+            int b = areaTop + (int)Math.Round(f.Bottom * totalH);
+            if (f.Left > 0.001f) l += inner - half;
+            if (f.Top > 0.001f) t += inner - half;
+            if (f.Right < 0.999f) r -= half;
+            if (f.Bottom < 0.999f) b -= half;
+            slotRects.Add(System.Drawing.Rectangle.FromLTRB(l, t, r, b));
+        }
+
+        // スロットへ割り当て: 先頭 N 個は 1 スロット 1 ウィンドウ、余りは各スロットへ巡回してスタック
+        int slotCount = Math.Min(slotRects.Count, windows.Count);
+        var groups = new List<IntPtr>[slotCount];
+        for (int i = 0; i < slotCount; i++) groups[i] = new List<IntPtr> { windows[i] };
+        for (int i = slotCount; i < windows.Count; i++)
+            groups[(i - slotCount) % slotCount].Add(windows[i]);
+
+        // 既存スタックから対象ウィンドウを外す
+        foreach (var existing in _stackTabForms.ToArray())
+        {
+            if (!existing.IsDisposed) existing.RemoveWindows(windows);
+        }
+
+        int tabH = WindowStackTabForm.TabBarHeight;
+        for (int i = 0; i < slotCount; i++)
+        {
+            var rc = slotRects[i];
+            var group = groups[i];
+            bool stacked = group.Count > 1;
+            int top = rc.Top;
+            int h = rc.Height;
+            if (stacked && h - tabH >= 100) { top += tabH; h -= tabH; }
+
+            foreach (var w in group)
+            {
+                if (IsZoomed(w)) ShowWindow(w, SW_RESTORE);
+                MoveWindow(w, rc.Left, top, rc.Width, h, true);
+            }
+
+            if (stacked)
+            {
+                var tabForm = new WindowStackTabForm(group, rc.Left, rc.Top, rc.Width, group[0]);
+                tabForm.FormClosed += (_, _) => _stackTabForms.Remove(tabForm);
+                _stackTabForms.Add(tabForm);
+                tabForm.Show();
+            }
+        }
+
+        SetForegroundWindow(windows[0]);
+        TrayIcon.ShowMessage($"タイル配置: {layout.Name} ({windows.Count} 件)", 1500);
     }
 
     // -----------------------------------------------------------------------

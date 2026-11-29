@@ -145,6 +145,19 @@ static class AppConfig
     public static Keys WindowSetKey { get; private set; } = Keys.G;
 
     /// <summary>
+    /// タイルレイアウト機能を呼び出すトリガーキー（デフォルト L）。
+    /// config.toml の [hotkey] tile_key に文字列で指定する。
+    /// </summary>
+    public static Keys TileKey { get; private set; } = Keys.L;
+
+    /// <summary>
+    /// タイルレイアウトの対象とするウィンドウの最小高さ（px、デフォルト 300）。
+    /// この値以下の高さのウィンドウは対象外。
+    /// config.toml の [window_tile] min_window_height に整数で指定する。
+    /// </summary>
+    public static int TileMinWindowHeight { get; private set; } = 300;
+
+    /// <summary>
     /// 登録済みの Window Set 一覧（呼び出しキー → アプリ情報リスト）。
     /// config.toml の [[window_set.&lt;key&gt;]] から読み込まれる。
     /// </summary>
@@ -301,6 +314,14 @@ static class AppConfig
         # Window Set 機能を呼び出すトリガーキー名（Windows Forms の Keys 列挙体の名前）
         # 例: "G", "L"
         window_set_key = "{KeysToString(WindowSetKey)}"
+
+        # タイルレイアウト機能を呼び出すトリガーキー名（Windows Forms の Keys 列挙体の名前）
+        # 例: "L"
+        tile_key = "{KeysToString(TileKey)}"
+
+        [window_tile]
+        # タイル配置の対象とするウィンドウの最小高さ（px）。この値以下の高さのウィンドウは対象外
+        min_window_height = {TileMinWindowHeight}
 
         [window_fit]
         # デスクトップ端との余白（上, 右, 下, 左 の順、px）
@@ -704,6 +725,20 @@ static class AppConfig
                     string name = UnquoteString(value);
                     if (TryParseKeys(name, out Keys k))
                         WindowSetKey = k;
+                }
+                if (key == "tile_key")
+                {
+                    string name = UnquoteString(value);
+                    if (TryParseKeys(name, out Keys k))
+                        TileKey = k;
+                }
+                break;
+
+            case "window_tile":
+                if (key == "min_window_height"
+                    && int.TryParse(value, out int tileMinH) && tileMinH >= 0)
+                {
+                    TileMinWindowHeight = tileMinH;
                 }
                 break;
 
