@@ -810,9 +810,11 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
                 }
             }
 
-            // Window Set トリガーキーの解放状態を追跡（キーリピートによる誤遷移を防止）
+            // Window Set / Window Tile トリガーキーの解放状態を追跡（キーリピートによる誤遷移を防止）
             if (isKeyUp && (Keys)vkCode == AppConfig.WindowSetKey)
                 _windowSetTriggerReleased = true;
+            if (isKeyUp && (Keys)vkCode == AppConfig.TileKey)
+                _tileTriggerReleased = true;
 
             // 直前に消費したキーの KeyUp を抑制
             if (isKeyUp && _suppressNextKeyUp != Keys.None && (Keys)vkCode == _suppressNextKeyUp)
@@ -832,10 +834,17 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
                 }
             }
 
-            // タイル UI 表示中: 数字キーでレイアウト選択 / Esc でキャンセル
+            // タイル UI 表示中: tile_key で自動レイアウト / 数字・A-B でレイアウト選択 / Esc でキャンセル
             if (_tileForm != null && isKeyDown)
             {
                 var tf = _tileForm;
+                if ((Keys)vkCode == AppConfig.TileKey)
+                {
+                    if (_tileTriggerReleased)
+                        OnTileAutoSelected();
+                    _suppressNextKeyUp = (Keys)vkCode;
+                    return (IntPtr)1;
+                }
                 if (tf.TrySelectByKey((Keys)vkCode))
                 {
                     _suppressNextKeyUp = (Keys)vkCode;
@@ -1248,7 +1257,7 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
                 if (isKeyDown && (Keys)vkCode == AppConfig.TileKey)
                 {
                     CancelNumpadWaiting();
-                    TryStartTileMode();
+                    TryStartTileMode(fromKeyboard: true);
                     _suppressNextKeyUp = (Keys)vkCode;
                     return (IntPtr)1;
                 }
@@ -3347,8 +3356,10 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
 
     private static WindowTileForm? _tileForm;
     private static string _tileScreenName = "";
+    private static bool _tileTriggerReleased = true;
+    private static int _lastTileLayoutIndex = -1;
 
-    private static void TryStartTileMode()
+    private static void TryStartTileMode(bool fromKeyboard = false)
     {
         if (_isMoveMode || _resizePhase != ResizePhase.None || _isSwapMode || _isStackMode
             || _isEdgeMode || _windowSetPhase != WindowSetPhase.None) return;
@@ -3360,6 +3371,7 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
             _tileScreenName = Screen.PrimaryScreen?.DeviceName ?? "";
 
         CloseTileForm();
+        _tileTriggerReleased = !fromKeyboard;
         _tileForm = new WindowTileForm(OnTileSelected, CloseTileForm);
         _tileForm.Show();
     }
@@ -3416,18 +3428,60 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
         return result;
     }
 
-    private static void OnTileSelected(int layoutIndex)
+    /// <summary>ウィンドウ数に応じた自動レイアウト候補のインデックス配列を返す。</summary>
+    private static int[] GetAutoTileCandidates(int windowCount) => windowCount switch
+    {
+        2 => new[] { 1, 0 },             // 左右2分割 → 上下2分割
+        3 => new[] { 2, 4, 5, 3 },       // 縦3分割 → 左半分+右上下 → 右半分+左上下 → 横3分割
+        4 => new[] { 6, 7, 8, 9 },       // 4分割 → 縦3・左上下 → 縦3・中上下 → 縦3・右上下
+        _ => new[] { 10, 11 },           // 5件以上: 上2・下3 → 上3・下2
+    };
+
+    private static void OnTileAutoSelected()
     {
         CloseTileForm();
-        if (layoutIndex < 0 || layoutIndex >= WindowTileForm.Layouts.Length) return;
 
-        var layout = WindowTileForm.Layouts[layoutIndex];
         var windows = CollectTileWindows(_tileScreenName);
         if (windows.Count == 0)
         {
             TrayIcon.ShowMessage("タイル対象のウィンドウがありません", 1500);
             return;
         }
+
+        if (windows.Count == 1)
+        {
+            var single = new WindowTileForm.TileLayout("全画面", new[] { new System.Drawing.RectangleF(0, 0, 1, 1) });
+            ApplyTileLayout(single, windows, layoutIndex: -1, isAuto: true);
+            return;
+        }
+
+        int[] candidates = GetAutoTileCandidates(windows.Count);
+        int prevPos = Array.IndexOf(candidates, _lastTileLayoutIndex);
+        int chosenIndex = prevPos >= 0
+            ? candidates[(prevPos + 1) % candidates.Length]
+            : candidates[0];
+
+        ApplyTileLayout(WindowTileForm.Layouts[chosenIndex], windows, chosenIndex, isAuto: true);
+    }
+
+    private static void OnTileSelected(int layoutIndex)
+    {
+        CloseTileForm();
+        if (layoutIndex < 0 || layoutIndex >= WindowTileForm.Layouts.Length) return;
+
+        var windows = CollectTileWindows(_tileScreenName);
+        if (windows.Count == 0)
+        {
+            TrayIcon.ShowMessage("タイル対象のウィンドウがありません", 1500);
+            return;
+        }
+
+        ApplyTileLayout(WindowTileForm.Layouts[layoutIndex], windows, layoutIndex, isAuto: false);
+    }
+
+    private static void ApplyTileLayout(WindowTileForm.TileLayout layout, List<IntPtr> windows, int layoutIndex, bool isAuto)
+    {
+        _lastTileLayoutIndex = layoutIndex;
 
         System.Drawing.Rectangle wa = Screen.AllScreens
             .FirstOrDefault(s => string.Equals(s.DeviceName, _tileScreenName, StringComparison.OrdinalIgnoreCase))?.WorkingArea
@@ -3496,7 +3550,8 @@ private static bool IsWindowInMoveSize(IntPtr hwnd)
         }
 
         SetForegroundWindow(windows[0]);
-        TrayIcon.ShowMessage($"タイル配置: {layout.Name} ({windows.Count} 件)", 1500);
+        string prefix = isAuto ? "自動タイル配置" : "タイル配置";
+        TrayIcon.ShowMessage($"{prefix}: {layout.Name} ({windows.Count} 件)", 1500);
     }
 
     // -----------------------------------------------------------------------

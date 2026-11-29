@@ -5,8 +5,8 @@ using System.Windows.Forms;
 
 /// <summary>
 /// タイルレイアウト選択 UI。
-/// 7 種類のレイアウトをサムネイルで並べて表示し、マウスクリックまたは
-/// 数字キー（1〜7）で選択する。Rect 外クリック・その他のキーでキャンセルする。
+/// 12 種類のレイアウトをサムネイルで並べて表示し、マウスクリックまたは
+/// キー（1〜9, 0, A, B）で選択する。Rect 外クリック・その他のキーでキャンセルする。
 /// </summary>
 sealed class WindowTileForm : Form
 {
@@ -42,7 +42,7 @@ sealed class WindowTileForm : Form
     /// <summary>レイアウト 1 つ分の定義。Slots は作業領域に対する割合 (x, y, w, h)。</summary>
     public sealed record TileLayout(string Name, RectangleF[] Slots);
 
-    /// <summary>選択可能なレイアウト一覧（キー 1〜7 に対応）。</summary>
+    /// <summary>選択可能なレイアウト一覧（キー 1〜9, 0, A, B に対応）。</summary>
     public static readonly TileLayout[] Layouts =
     {
         new("上下2分割", new[]
@@ -85,6 +85,43 @@ sealed class WindowTileForm : Form
             new RectangleF(0.5f, 0,    0.5f, 0.5f),
             new RectangleF(0,    0.5f, 0.5f, 0.5f),
             new RectangleF(0.5f, 0.5f, 0.5f, 0.5f),
+        }),
+        new("縦3・左上下", new[]
+        {
+            new RectangleF(0,      0,    1f / 3, 0.5f),
+            new RectangleF(0,      0.5f, 1f / 3, 0.5f),
+            new RectangleF(1f / 3, 0,    1f / 3, 1),
+            new RectangleF(2f / 3, 0,    1f / 3, 1),
+        }),
+        new("縦3・中上下", new[]
+        {
+            new RectangleF(0,      0,    1f / 3, 1),
+            new RectangleF(1f / 3, 0,    1f / 3, 0.5f),
+            new RectangleF(1f / 3, 0.5f, 1f / 3, 0.5f),
+            new RectangleF(2f / 3, 0,    1f / 3, 1),
+        }),
+        new("縦3・右上下", new[]
+        {
+            new RectangleF(0,      0,    1f / 3, 1),
+            new RectangleF(1f / 3, 0,    1f / 3, 1),
+            new RectangleF(2f / 3, 0,    1f / 3, 0.5f),
+            new RectangleF(2f / 3, 0.5f, 1f / 3, 0.5f),
+        }),
+        new("上2・下3", new[]
+        {
+            new RectangleF(0,      0,    0.5f,   0.5f),
+            new RectangleF(0.5f,   0,    0.5f,   0.5f),
+            new RectangleF(0,      0.5f, 1f / 3, 0.5f),
+            new RectangleF(1f / 3, 0.5f, 1f / 3, 0.5f),
+            new RectangleF(2f / 3, 0.5f, 1f / 3, 0.5f),
+        }),
+        new("上3・下2", new[]
+        {
+            new RectangleF(0,      0,    1f / 3, 0.5f),
+            new RectangleF(1f / 3, 0,    1f / 3, 0.5f),
+            new RectangleF(2f / 3, 0,    1f / 3, 0.5f),
+            new RectangleF(0,      0.5f, 0.5f,   0.5f),
+            new RectangleF(0.5f,   0.5f, 0.5f,   0.5f),
         }),
     };
 
@@ -222,7 +259,7 @@ sealed class WindowTileForm : Form
         using var border     = new Pen(Color.FromArgb(110, 110, 110), 1f);
         using var hoverPen   = new Pen(Color.White, 1f);
 
-        g.DrawString("Window Tile  (click / 1-7)", _titleFont, white,
+        g.DrawString($"Window Tile  (click / 1-9, 0, A-B / {AppConfig.TileKey}: 自動)", _titleFont, white,
             new Rectangle(0, 0, Width, TitleH), sf);
 
         for (int i = 0; i < Layouts.Length; i++)
@@ -230,7 +267,7 @@ sealed class WindowTileForm : Form
             Rectangle tr = _thumbRects[i];
             bool layoutHovered = _hoverLayout == i;
 
-            g.DrawString($"{i + 1}: {Layouts[i].Name}", _labelFont, labelBrush,
+            g.DrawString($"{GetKeyLabel(i)}: {Layouts[i].Name}", _labelFont, labelBrush,
                 new Rectangle(tr.Left - Gap / 2, tr.Top - LabelH, tr.Width + Gap, LabelH), sf);
 
             g.FillRectangle(bgBrush, tr);
@@ -292,12 +329,24 @@ sealed class WindowTileForm : Form
     // キー選択（フックから呼ばれる）
     // -----------------------------------------------------------------------
 
-    /// <summary>数字キー 1〜7（メイン・テンキー）に対応するレイアウトを選択する。対応外なら false。</summary>
+    private static string GetKeyLabel(int index) => index switch
+    {
+        >= 0 and <= 8 => (index + 1).ToString(),
+        9 => "0",
+        _ => ((char)('A' + (index - 10))).ToString(),
+    };
+
+    /// <summary>キー 1〜9, 0（メイン・テンキー）および A〜B に対応するレイアウトを選択する。対応外なら false。</summary>
     public bool TrySelectByKey(Keys key)
     {
-        int idx = -1;
-        if (key >= Keys.D1 && key <= Keys.D9) idx = key - Keys.D1;
-        else if (key >= Keys.NumPad1 && key <= Keys.NumPad9) idx = key - Keys.NumPad1;
+        int idx = key switch
+        {
+            >= Keys.D1 and <= Keys.D9 => key - Keys.D1,
+            >= Keys.NumPad1 and <= Keys.NumPad9 => key - Keys.NumPad1,
+            Keys.D0 or Keys.NumPad0 => 9,
+            >= Keys.A and <= Keys.Z => 10 + (key - Keys.A),
+            _ => -1,
+        };
         if (idx < 0 || idx >= Layouts.Length) return false;
         _onSelected(idx);
         return true;
